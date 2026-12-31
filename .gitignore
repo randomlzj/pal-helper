@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 构建产物
+build/
+dist/
+*.spec
+*.log
+
+# 本地存档 / 个人配置 / 备份
+dev_save.json
+*.bak
+*.tmp
+
+# 游戏素材与提取数据（版权原因不纳入源码仓库）
+web/data/
+web/icons/
+bin/
