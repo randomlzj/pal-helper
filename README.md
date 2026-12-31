@@ -1,4 +1,4 @@
-# 帕鲁助手（Pal Helper）
+# 帕鲁小助手（Pal Helper）
 
 《幻兽帕鲁》本地存档分析与辅助工具，基于 **Python + pywebview + 原生 HTML/CSS/JS**，全程只读本地存档，不修改存档、不联网、不上传任何数据。
 
