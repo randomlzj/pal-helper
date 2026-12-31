@@ -19,12 +19,14 @@
 
 ## 下载安装
 
-前往本仓库的 **Releases** 页面下载最新版：
+### 👉 [点击前往 Releases 页面下载最新版](https://github.com/randomlzj/pal-helper/releases/latest)
 
-- `帕鲁助手_v2.22.exe`（Windows 10/11，64 位）
+- 最新版：`pal-helper_v2.22.exe`（Windows 10/11，64 位）
 - 需要系统自带或已安装 Microsoft Edge WebView2（Windows 11 通常已自带）
 
-解压后双击运行即可，无需安装 Python。
+> 也可以直接点击下载：[pal-helper_v2.22.exe](https://github.com/randomlzj/pal-helper/releases/download/v2.22/pal-helper_v2.22.exe)
+
+下载后双击运行即可，无需安装 Python。
 
 ## 关于源码仓库
 
