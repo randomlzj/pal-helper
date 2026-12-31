@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>帕鲁助手</title>
+  <link rel="icon" type="image/png" href="icons/ui/app_icon_chikipi.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="icons/ui/brand_cat.png" alt="" onerror="this.style.display='none'">
+        <div class="brand-text">
+          <div class="brand-name">帕鲁助手</div>
+        </div>
+      </div>
+      <div class="world-box">
+        <span class="muted">存档</span>
+        <select id="worldSelect" title="切换世界存档"></select>
+        <span id="saveMeta" class="muted"></span>
+      </div>
+      <div class="top-actions">
+        <span id="liveDot" class="live" title="游戏内存盘后自动重新读取">● 实时更新中</span>
+        <button id="refreshBtn" class="btn ghost small">刷新</button>
+        <button id="pickBtn" class="btn ghost small" title="自动找不到存档时可手动选择世界文件夹">选择文件夹</button>
+      </div>
+    </header>
+
+    <nav class="tabs" id="mainTabs">
+      <button class="tab active" data-tab="breed">配种规划</button>
+      <button class="tab" data-tab="map">地图</button>
+      <button class="tab" data-tab="dex">帕鲁图鉴</button>
+      <button class="tab" data-tab="palbox">帕鲁库</button>
+      <button class="tab" data-tab="blueprint">数据库</button>
+    </nav>
+
+    <main id="main">
+      <section id="view-breed" class="view"></section>
+      <section id="view-map" class="view hidden"></section>
+      <section id="view-dex" class="view hidden"></section>
+      <section id="view-palbox" class="view hidden"></section>
+      <section id="view-blueprint" class="view hidden"></section>
+    </main>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toast"></div>
+  <div id="loading" class="loading hidden"><div class="spinner"></div><div id="loadingText">正在读取存档…</div></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
