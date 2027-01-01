@@ -1,4 +1,4 @@
-# 帕鲁小助手（Pal Helper）
+# 帕鲁助手（Pal Helper）
 
 《幻兽帕鲁》本地存档分析与辅助工具，基于 **Python + pywebview + 原生 HTML/CSS/JS**，全程只读本地存档，不修改存档、不联网、不上传任何数据。
 
@@ -13,7 +13,6 @@
 - **帕鲁图鉴**：290 种帕鲁详情，含伙伴技能、基础能力、专属技能、升级自动学习、掉落、库存与全部帕鲁箱页码
 - **工作适应性**：按工作类型、等级筛选帕鲁，查看生火、浇水、播种等排行
 - **主动技能 / 被动词条**：技能库支持中英文搜索，被动词条支持品质、来源、永久植入体筛选，并可按效果关键词搜索
-- **帕鲁库**：查看存档内的帕鲁个体、词条、等级、位置与据点打工情况
 - **数据库**：图纸、武器装备、材料等资料查询
 - **实时更新**：游戏内存盘后自动重新读取最新存档
 
@@ -21,10 +20,10 @@
 
 ### 👉 [点击前往 Releases 页面下载最新版](https://github.com/randomlzj/pal-helper/releases/latest)
 
-- 最新版：`pal-helper_v2.22.exe`（Windows 10/11，64 位）
+- 最新版：`Pal-helper.exe`（Windows 10/11，64 位）
 - 需要系统自带或已安装 Microsoft Edge WebView2（Windows 11 通常已自带）
 
-> 也可以直接点击下载：[pal-helper_v2.22.exe](https://github.com/randomlzj/pal-helper/releases/download/v2.22/pal-helper_v2.22.exe)
+> 也可以直接点击下载：[Pal-helper.exe](https://github.com/randomlzj/pal-helper/releases/download/v2.23/Pal-helper.exe)
 
 下载后双击运行即可，无需安装 Python。
 

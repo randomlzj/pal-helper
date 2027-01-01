@@ -46,8 +46,9 @@ body {
 .topbar button, .topbar select { -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 150px; }
 .brand-icon { width: 34px; height: 34px; border-radius: 9px; background: #1d2736; border: 1px solid var(--line2); object-fit: contain; }
-.brand-name { font-size: 17px; font-weight: 800; letter-spacing: .5px; }
-.brand-sub { font-size: 11px; color: var(--muted); margin-top: -2px; }
+.brand-name { font-size: 17px; font-weight: 800; letter-spacing: .5px; line-height: 1.05; }
+.brand-text { display: flex; flex-direction: column; justify-content: center; }
+.brand-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; line-height: 1; letter-spacing: .4px; }
 .world-box { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .world-box select {
   background: var(--panel2); color: var(--text); border: 1px solid var(--line2);

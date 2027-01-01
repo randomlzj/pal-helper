@@ -427,8 +427,7 @@ async function pollSignature() {
 }
 
 function renderActiveView() {
-  if (S.activeTab === 'palbox') updatePalbox();
-  else if (S.activeTab === 'breed') updateBreedView();
+  if (S.activeTab === 'breed') updateBreedView();
   else if (S.activeTab === 'blueprint') updateBlueprintView();
   else if (S.activeTab === 'map') updateMapView();
   else if (S.activeTab === 'dex') updateDexView();
@@ -1649,13 +1648,6 @@ function openBreedFor(sid) {
   updateBreedForm();
   $('#breedPlanWrap')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
-function openPalboxSearch(q) {
-  S.pal.kind = 'all'; S.pal.search = q; S.pal.page = 1;
-  switchTab('palbox');
-  const inp = $('#pbSearch'); if (inp) inp.value = q;
-  $$('#pbKindSeg button').forEach((b) => b.classList.toggle('active', b.dataset.kind === 'all'));
-}
-
 /* ============================================================
  * 地图视图（活动分布 + 头目点 + 传送点）
  * ============================================================ */
@@ -3477,7 +3469,6 @@ function renderDexDetail() {
             <button class="btn primary dex-act dex-act-main" data-map-jump="${esc(sid)}" title="跳转到地图并定位该帕鲁的白天/夜晚活动热区">🗺️ 查看活动位置（去抓）</button>
             <button class="btn dex-act" data-set-breed="${esc(sid)}">🧬 去配种规划</button>
             <button class="btn dex-act dex-fav-detail ${isFav ? 'on' : ''}" data-dex-fav-btn="${esc(sid)}" title="${isFav ? '取消收藏该帕鲁' : '收藏该帕鲁'}">${isFav ? '★ 已收藏' : '☆ 收藏'}</button>
-            ${n ? `<button class="btn ghost dex-act dex-act-sm" data-open-palbox="${esc(sp.nameZh)}">📦 帕鲁库</button>` : ''}
           </div>
         </div>
         <div class="dex-tagline">
@@ -4100,8 +4091,6 @@ function bindGlobal() {
     if (mapSelf) { e.preventDefault(); e.stopPropagation(); S.map.needFit = true; fitMapToSelected(); return; }
     const breedBtn = e.target.closest('[data-set-breed]');
     if (breedBtn) { e.preventDefault(); e.stopPropagation(); openBreedFor(breedBtn.dataset.setBreed); return; }
-    const pbBtn = e.target.closest('[data-open-palbox]');
-    if (pbBtn) { e.preventDefault(); e.stopPropagation(); openPalboxSearch(pbBtn.dataset.openPalbox); return; }
   });
 }
 
@@ -4155,7 +4144,6 @@ async function startPyWebview() {
 }
 
 async function main() {
-  initPalboxView();
   initBreedView();
   initLookupSkeleton();
   initBlueprintView();
@@ -4172,6 +4160,6 @@ async function main() {
     setTimeout(() => { if (!S.api && !S.game) startDev(); }, 1200);
   }
   setInterval(pollSignature, 2000);
-  window.__app = { S, switchTab, runBreed, updatePalbox, updateBreedView, updateBlueprintView, updateDbView, computeInventory, loadSave, openDexFor, openMapFor, openBreedFor, updateMapView, updateDexView, fitMapToSelected };
+  window.__app = { S, switchTab, runBreed, updateBreedView, updateBlueprintView, updateDbView, computeInventory, loadSave, openDexFor, openMapFor, openBreedFor, updateMapView, updateDexView, fitMapToSelected };
 }
 main();
