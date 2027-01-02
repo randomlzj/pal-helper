@@ -1,19 +1,208 @@
 # -*- coding: utf-8 -*-
-"""帕鲁助手 —— 本地桌面版入口（pywebview 原生窗口 + Rust 只读解析内核）。
+"""帕鲁小助手 —— 本地桌面版入口（pywebview 原生窗口 + Rust 只读解析内核）。
 双击运行：自动定位幻兽帕鲁存档并显示帕鲁库、配种规划与图纸出处。
-全程只读本地 .sav 文件，不修改存档、不联网、不上传任何数据。
+除「检查版本更新 / 更新至最新版本」外全程离线，只读本地 .sav 文件，不修改存档、不上传任何数据。
 """
+import ctypes
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+import urllib.error
+import urllib.request
+import webbrowser
 from pathlib import Path
 
 import webview
 
-APP_TITLE = "帕鲁助手"
+APP_TITLE = "帕鲁小助手"
+APP_VERSION = "v2.26"
+RELEASES_API = "https://api.github.com/repos/randomlzj/pal-helper/releases?per_page=10"
+RELEASES_PAGE = "https://github.com/randomlzj/pal-helper/releases"
+UPDATE_ASSET_NAME = "Pal-helper.exe"
 IS_WIN = os.name == "nt"
+UPDATE_NOTICE = ""
+
+# 单实例与窗口激活：避免重复打开出多个同名窗口，也让窗口被遮挡/最小化时能被可靠唤起
+SINGLE_INSTANCE_MUTEX = "Local\\PalHelper_SingleInstance_v1"
+SINGLE_INSTANCE_PROP = "PalHelper.SingleInstance.v1"
+_mutex_handle = None
+
+
+def _acquire_single_instance() -> bool:
+    """第一个实例返回 True；已有实例在运行时返回 False。"""
+    global _mutex_handle
+    if not IS_WIN:
+        return True
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = k32.CreateMutexW(None, False, SINGLE_INSTANCE_MUTEX)
+        if not h:
+            return True
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            k32.CloseHandle(h)
+            return False
+        _mutex_handle = h
+        return True
+    except Exception:
+        return True
+
+
+def _win_window_info(hwnd):
+    """返回 (pid, title, class_name, visible, marked)；marked 表示是本版本主窗口。"""
+    from ctypes import wintypes
+    try:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u.GetWindowTextW.restype = ctypes.c_int
+        u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u.GetClassNameW.restype = ctypes.c_int
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+        u.GetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        u.GetPropW.restype = wintypes.HANDLE
+        pid = wintypes.DWORD(0)
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        tb = ctypes.create_unicode_buffer(512)
+        u.GetWindowTextW(hwnd, tb, 512)
+        cb = ctypes.create_unicode_buffer(256)
+        u.GetClassNameW(hwnd, cb, 256)
+        marked = bool(u.GetPropW(hwnd, SINGLE_INSTANCE_PROP))
+        return int(pid.value), tb.value, cb.value, bool(u.IsWindowVisible(hwnd)), marked
+    except Exception:
+        return 0, "", "", False, False
+
+
+def _find_app_window(own_pid=None, marked_only=False):
+    """枚举顶层窗口，找到运行中的「帕鲁助手」主窗口句柄。"""
+    if not IS_WIN:
+        return None
+    from ctypes import wintypes
+    found = []
+    try:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        u.EnumWindows.argtypes = [proc_type, wintypes.LPARAM]
+        u.EnumWindows.restype = wintypes.BOOL
+
+        def _cb(hwnd, _):
+            try:
+                pid, title, cls, visible, marked = _win_window_info(hwnd)
+                if not visible or title not in ("帕鲁小助手", "帕鲁助手") or not cls.startswith("WindowsForms10.Window"):
+                    return True
+                if own_pid is not None and pid != own_pid:
+                    return True
+                if marked_only and not marked:
+                    return True
+                found.append(int(hwnd))
+                return False
+            except Exception:
+                return True
+
+        u.EnumWindows(proc_type(_cb), 0)
+    except Exception:
+        pass
+    return found[0] if found else None
+
+
+def _force_foreground(hwnd):
+    """恢复最小化/被遮挡的窗口并把它切到前台（用于启动和重复打开时唤起）。"""
+    if not IS_WIN or not hwnd:
+        return
+    from ctypes import wintypes
+    try:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        u.IsWindow.argtypes = [wintypes.HWND]
+        u.IsWindow.restype = wintypes.BOOL
+        if not u.IsWindow(hwnd):
+            return
+        u.IsIconic.argtypes = [wintypes.HWND]
+        u.IsIconic.restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.SetForegroundWindow.restype = wintypes.BOOL
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.BringWindowToTop.restype = wintypes.BOOL
+        u.SwitchToThisWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
+        u.SwitchToThisWindow.restype = None
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        u.AttachThreadInput.restype = wintypes.BOOL
+        k32.GetCurrentThreadId.restype = wintypes.DWORD
+
+        u.ShowWindow(hwnd, 9 if u.IsIconic(hwnd) else 5)  # SW_RESTORE / SW_SHOW
+        if u.GetForegroundWindow() != hwnd:
+            # 先让系统切换；部分情况下前一个窗口抢焦点，再短暂附加输入线程重试
+            u.SwitchToThisWindow(hwnd, True)
+            if u.GetForegroundWindow() != hwnd:
+                fg = u.GetForegroundWindow()
+                cur = k32.GetCurrentThreadId()
+                fg_tid = u.GetWindowThreadProcessId(fg, None) if fg else 0
+                attached = False
+                if fg_tid and fg_tid != cur:
+                    attached = bool(u.AttachThreadInput(fg_tid, cur, True))
+                try:
+                    u.BringWindowToTop(hwnd)
+                    u.SetForegroundWindow(hwnd)
+                finally:
+                    if attached:
+                        u.AttachThreadInput(fg_tid, cur, False)
+    except Exception:
+        pass
+
+
+def _mark_own_window(hwnd):
+    if not IS_WIN or not hwnd:
+        return
+    from ctypes import wintypes
+    try:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        u.SetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.HANDLE]
+        u.SetPropW.restype = wintypes.BOOL
+        u.SetPropW(hwnd, SINGLE_INSTANCE_PROP, 1)
+    except Exception:
+        pass
+
+
+def _activate_own_window_soon(delay=0.08):
+    """在后台线程里把本进程主窗口设为本版本标记并切到前台。"""
+    if not IS_WIN:
+        return
+
+    def _run():
+        time.sleep(delay)
+        hwnd = _find_app_window(own_pid=os.getpid())
+        if hwnd:
+            _mark_own_window(hwnd)
+            _force_foreground(hwnd)
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _activate_existing_instance():
+    """已有实例运行时，不新建窗口，而是恢复并切到已有窗口。"""
+    if not IS_WIN:
+        return
+    for _ in range(60):  # 旧实例可能刚启动，主窗口稍晚才创建
+        hwnd = _find_app_window(marked_only=True)
+        if hwnd:
+            _force_foreground(hwnd)
+            return
+        time.sleep(0.1)
 
 # 资源根目录：PyInstaller 解包目录 或 源码 app/ 目录
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -143,11 +332,92 @@ def detect_worlds() -> list:
     return worlds
 
 
+def _version_key(tag: str):
+    """把 v2.26 / v2.26.1 转成可比较的数字元组。"""
+    nums = [int(x) for x in re.findall(r"\d+", str(tag or ""))[:4]]
+    return tuple(nums + [0] * (4 - len(nums)))
+
+
+def _http_json(url: str, timeout: int = 15):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": f"PalHelper/{APP_VERSION}",
+        "Accept": "application/vnd.github+json",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def current_exe_path():
+    """当前运行的程序文件路径；源码模式下返回 None（不执行自替换）。"""
+    if getattr(sys, "frozen", False):
+        try:
+            return Path(sys.executable).resolve()
+        except Exception:
+            return Path(sys.executable)
+    return None
+
+
+UPDATER_PS1 = r'''param(
+    [int]$WaitPid,
+    [string]$Target,
+    [string]$Staged,
+    [string]$Backup,
+    [string]$Notice
+)
+$ErrorActionPreference = 'Stop'
+for ($i = 0; $i -lt 180; $i++) {
+    if (-not (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 250
+}
+$moved = $false
+try {
+    if (Test-Path -LiteralPath $Backup) { Remove-Item -LiteralPath $Backup -Force -ErrorAction SilentlyContinue }
+    if (-not (Test-Path -LiteralPath $Staged)) { throw 'staged file missing' }
+    if (Test-Path -LiteralPath $Target) {
+        for ($j = 0; $j -lt 40; $j++) {
+            try {
+                Move-Item -LiteralPath $Target -Destination $Backup -Force -ErrorAction Stop
+                $moved = $true
+                break
+            } catch {
+                Start-Sleep -Milliseconds 250
+            }
+        }
+        if (-not $moved) { throw 'target file is still locked' }
+    }
+    Move-Item -LiteralPath $Staged -Destination $Target -Force
+    if (-not (Test-Path -LiteralPath $Target)) { throw 'replace failed' }
+    if ($Notice) {
+        Start-Process -FilePath $Target -ArgumentList @('--updated-to', $Notice) | Out-Null
+    } else {
+        Start-Process -FilePath $Target | Out-Null
+    }
+    if ($moved -and (Test-Path -LiteralPath $Backup)) { Remove-Item -LiteralPath $Backup -Force -ErrorAction SilentlyContinue }
+} catch {
+    try {
+        if ($moved -and (Test-Path -LiteralPath $Backup)) {
+            if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue }
+            Move-Item -LiteralPath $Backup -Destination $Target -Force
+        }
+        if (Test-Path -LiteralPath $Target) { Start-Process -FilePath $Target | Out-Null }
+    } catch {}
+    exit 1
+}
+'''
+
+
 class Api:
     def __init__(self):
         self._static = None
         self.current_world = None
         self.cfg = load_config()
+        self.update_notice = UPDATE_NOTICE
+        self._updates_cache = None
+        self._upd_lock = threading.Lock()
+        self._upd_state = {
+            "state": "idle", "bytes": 0, "total": 0, "percent": 0,
+            "version": "", "error": "",
+        }
 
     # ---------- 静态数据 ----------
     def _load_static(self):
@@ -179,7 +449,13 @@ class Api:
         elif worlds:
             current = worlds[0]["path"]
         self.current_world = current
-        return {"worlds": worlds, "current": current, "static": static}
+        return {
+            "worlds": worlds,
+            "current": current,
+            "static": static,
+            "appVersion": APP_VERSION,
+            "updateNotice": self.update_notice,
+        }
 
     # ---------- 存档解析 ----------
     def load_save(self, world_path=None):
@@ -221,12 +497,207 @@ class Api:
             return ""
         return _signature(path)
 
+    # ---------- 版本检查与程序内更新 ----------
+    def check_updates(self):
+        try:
+            data = _http_json(RELEASES_API)
+        except urllib.error.HTTPError as e:
+            msg = f"GitHub API 返回 {e.code}"
+            try:
+                detail = e.read().decode("utf-8", "replace")
+                j = json.loads(detail)
+                if j.get("message"):
+                    msg += f"：{j['message']}"
+            except Exception:
+                pass
+            return {"ok": False, "currentVersion": APP_VERSION, "error": msg}
+        except Exception as e:
+            return {"ok": False, "currentVersion": APP_VERSION, "error": f"无法连接 GitHub：{e}"}
+        try:
+            releases = []
+            for r in (data or []):
+                if r.get("draft"):
+                    continue
+                assets = r.get("assets") or []
+                asset = next((a for a in assets if a.get("name") == UPDATE_ASSET_NAME), None)
+                releases.append({
+                    "tag": r.get("tag_name") or "",
+                    "name": r.get("name") or r.get("tag_name") or "",
+                    "date": str(r.get("published_at") or "")[:10],
+                    "body": r.get("body") or "",
+                    "url": r.get("html_url") or "",
+                    "prerelease": bool(r.get("prerelease")),
+                    "assetName": asset.get("name") if asset else "",
+                    "assetSize": int(asset.get("size") or 0) if asset else 0,
+                    "downloadUrl": asset.get("browser_download_url") if asset else "",
+                    "digest": (asset.get("digest") or "") if asset else "",
+                })
+            releases = releases[:3]
+            if not releases:
+                return {"ok": False, "currentVersion": APP_VERSION, "error": "GitHub 暂无可用的正式版本"}
+            latest = releases[0]
+            latest_tag = latest.get("tag") or ""
+            has_update = _version_key(latest_tag) > _version_key(APP_VERSION)
+            self._updates_cache = {"latest": latest}
+            return {
+                "ok": True,
+                "currentVersion": APP_VERSION,
+                "latestVersion": latest_tag,
+                "hasUpdate": has_update,
+                "releases": releases,
+            }
+        except Exception as e:
+            return {"ok": False, "currentVersion": APP_VERSION, "error": f"解析版本信息失败：{e}"}
+
+    def start_update(self):
+        if not getattr(sys, "frozen", False):
+            return {"ok": False, "error": "当前是源码运行模式，自动替换只在打包后的程序中生效"}
+        target = current_exe_path()
+        if not target or not target.is_file():
+            return {"ok": False, "error": "找不到当前程序文件，无法自动更新"}
+        latest = (self._updates_cache or {}).get("latest") or {}
+        if not latest:
+            return {"ok": False, "error": "请先检查更新"}
+        latest_tag = latest.get("tag") or ""
+        if _version_key(latest_tag) <= _version_key(APP_VERSION):
+            return {"ok": False, "error": "当前已是最新版本"}
+        url = latest.get("downloadUrl") or ""
+        if not url:
+            return {"ok": False, "error": "最新版本没有可用的 Pal-helper.exe 附件"}
+        with self._upd_lock:
+            if self._upd_state.get("state") == "downloading":
+                return {"ok": False, "error": "正在下载更新，请稍候"}
+            staged = target.with_name(target.name + ".update")
+            try:
+                with open(staged, "wb"):
+                    pass
+            except Exception as e:
+                return {"ok": False, "error": f"程序所在目录不可写，无法自动更新：{e}"}
+            self._upd_state = {
+                "state": "downloading", "bytes": 0,
+                "total": int(latest.get("assetSize") or 0), "percent": 0,
+                "version": latest_tag, "error": "",
+            }
+        threading.Thread(target=self._download_update_worker, args=(staged, latest), daemon=True).start()
+        return {"ok": True}
+
+    def _download_update_worker(self, staged: Path, latest: dict):
+        url = latest.get("downloadUrl") or ""
+        version = latest.get("tag") or ""
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": f"PalHelper/{APP_VERSION}",
+                "Accept": "application/octet-stream",
+            })
+            with urllib.request.urlopen(req, timeout=60) as resp, open(staged, "wb") as f:
+                total = int(resp.headers.get("Content-Length") or latest.get("assetSize") or 0)
+                if total <= 0:
+                    total = int(latest.get("assetSize") or 0)
+                sha = hashlib.sha256()
+                got = 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    sha.update(chunk)
+                    got += len(chunk)
+                    pct = int(got * 100 / total) if total > 0 else 0
+                    with self._upd_lock:
+                        self._upd_state.update({"bytes": got, "total": total, "percent": min(99, max(0, pct)) if total > 0 else 0})
+            expected_size = int(latest.get("assetSize") or 0)
+            if expected_size and got != expected_size:
+                raise RuntimeError(f"文件大小不符（收到 {got} 字节，应为 {expected_size} 字节）")
+            digest = str(latest.get("digest") or "").strip().lower()
+            if digest.startswith("sha256:"):
+                want = digest[7:]
+                if sha.hexdigest().lower() != want:
+                    raise RuntimeError("SHA-256 校验失败")
+            with self._upd_lock:
+                self._upd_state.update({"state": "done", "bytes": got, "total": got, "percent": 100, "error": ""})
+        except Exception as e:
+            try:
+                staged.unlink(missing_ok=True)
+            except Exception:
+                pass
+            with self._upd_lock:
+                self._upd_state.update({"state": "error", "error": str(e)})
+
+    def get_update_progress(self):
+        with self._upd_lock:
+            return dict(self._upd_state)
+
+    def apply_update(self):
+        target = current_exe_path()
+        if not target or not target.is_file():
+            return {"ok": False, "error": "找不到当前程序文件，无法自动更新"}
+        with self._upd_lock:
+            st = dict(self._upd_state)
+        if st.get("state") != "done":
+            return {"ok": False, "error": "更新文件尚未下载完成"}
+        staged = target.with_name(target.name + ".update")
+        if not staged.is_file():
+            return {"ok": False, "error": "更新临时文件不存在，请重新下载"}
+        backup = target.with_name(target.name + ".bak")
+        try:
+            tools_dir = Path(tempfile.gettempdir()) / "PalHelperUpdate"
+            tools_dir.mkdir(parents=True, exist_ok=True)
+            script = tools_dir / "apply_update.ps1"
+            script.write_text(UPDATER_PS1, encoding="utf-8-sig")
+            flags = 0x08000000 if IS_WIN else 0
+            subprocess.Popen(
+                [
+                    "powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-WindowStyle", "Hidden", "-File", str(script),
+                    "-WaitPid", str(os.getpid()),
+                    "-Target", str(target),
+                    "-Staged", str(staged),
+                    "-Backup", str(backup),
+                    "-Notice", str(st.get("version") or APP_VERSION),
+                ],
+                creationflags=flags, close_fds=True,
+            )
+        except Exception as e:
+            return {"ok": False, "error": f"启动更新程序失败：{e}"}
+        with self._upd_lock:
+            self._upd_state.update({"state": "applying", "percent": 100})
+        threading.Timer(1.2, self._close_for_update).start()
+        return {"ok": True}
+
+    @staticmethod
+    def _close_for_update():
+        try:
+            hwnd = _find_app_window(own_pid=os.getpid())
+            if hwnd and IS_WIN:
+                ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+                time.sleep(0.3)
+        except Exception:
+            pass
+        try:
+            if webview.windows:
+                webview.windows[0].destroy()
+        except Exception:
+            pass
+
+    def open_external(self, url):
+        url = str(url or "")
+        if not url.startswith("https://github.com/randomlzj/pal-helper"):
+            return False
+        try:
+            webbrowser.open(url)
+            return True
+        except Exception:
+            return False
+
     def pick_world_folder(self):
         try:
             win = webview.windows[0]
             result = win.create_file_dialog(webview.FOLDER_DIALOG)
         except Exception as e:
             return None
+        finally:
+            # 文件夹选择框关闭后，确保主窗口回到可激活状态
+            _activate_own_window_soon()
         if not result:
             return None
         p = Path(result[0] if isinstance(result, (list, tuple)) else result)
@@ -245,6 +716,15 @@ class Api:
 
 
 def main():
+    global UPDATE_NOTICE
+    if "--updated-to" in sys.argv:
+        idx = sys.argv.index("--updated-to")
+        if idx + 1 < len(sys.argv):
+            UPDATE_NOTICE = sys.argv[idx + 1]
+    # 只允许一个实例：重复双击时唤起已打开的窗口，避免 Alt+Tab 出现多个同名「帕鲁小助手」
+    if not _acquire_single_instance():
+        _activate_existing_instance()
+        return
     api = Api()
     index = WEB_DIR / "index.html"
     debug = "--debug" in sys.argv
@@ -267,6 +747,7 @@ def main():
     # 关闭前记住窗口位置，下次启动直接回到上次所在的位置
     try:
         window.events.closing += lambda *a, **k: save_window_pos(window)
+        window.events.shown += lambda *a, **k: _activate_own_window_soon()
     except Exception:
         pass
     icon_file = WEB_DIR / "icons" / "ui" / "app_icon_chikipi.ico"

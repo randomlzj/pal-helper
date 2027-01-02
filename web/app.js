@@ -82,6 +82,7 @@ const LOC_KIND = { palbox: '帕鲁箱', party: '随身队伍', base: '据点打�
 const S = {
   api: null,
   dev: false,
+  appVersion: '',
   game: null,
   blueprints: [],
   itemsDb: null,
@@ -128,6 +129,10 @@ const S = {
     view: { scale: 1, tx: 0, ty: 0, inited: false },
   },
   dex: { selectedId: '', search: '', elements: new Set(), onlyOwned: false, onlyMissing: false, onlySpawn: false, onlyFavorite: false, favorites: new Set(), workTab: 'EmitFlame', workEl: '', workSize: '', rpMode: 'work', skillQuery: '', actQuery: '', passiveQuery: '', passiveTier: '', passiveCat: '', mountType: '', actEl: '' },
+  update: {
+    loaded: false, loading: false, error: '', currentVersion: '', latestVersion: '', hasUpdate: false,
+    releases: [], downloading: false, applied: false, progress: null, pollTimer: null,
+  },
 };
 
 /* ============================================================
@@ -431,6 +436,7 @@ function renderActiveView() {
   else if (S.activeTab === 'blueprint') updateBlueprintView();
   else if (S.activeTab === 'map') updateMapView();
   else if (S.activeTab === 'dex') updateDexView();
+  else if (S.activeTab === 'update') updateUpdateView();
 }
 function switchTab(name) {
   // 离开地图时清空 SVG 标记（可能上千个图标节点），避免切到图鉴/帕鲁库后仍拖慢全局渲染
@@ -4073,6 +4079,249 @@ function updateBlueprintView() {
 /* ============================================================
  * 启动
  * ============================================================ */
+/* ============================================================
+ * v2.26 检查版本更新 & 程序内更新
+ * ============================================================ */
+const UPDATE_MANUAL_URL = 'https://github.com/randomlzj/pal-helper/releases';
+
+function updateBytesText(n) {
+  const v = Number(n) || 0;
+  if (v >= 1048576) return (v / 1048576).toFixed(1) + ' MB';
+  if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
+  return v + ' B';
+}
+
+function initUpdateView() {
+  const root = $('#view-update'); if (!root) return;
+  root.innerHTML = `
+    <div class="upd-shell">
+      <div class="upd-hero" id="updHero"></div>
+      <div class="upd-note"><b>安全更新</b><span>只下载并替换程序文件，不会修改本地存档、收藏方案与设置。只在检查更新和更新版本时需要网络，其他全部功能完全离线。</span></div>
+      <div class="upd-manual"><span>手动检查更新地址</span><button class="upd-url" id="updManualLink" type="button">${UPDATE_MANUAL_URL}</button></div>
+      <div class="upd-list" id="updList"></div>
+      <div class="upd-progress" id="updProgress">
+        <div class="upd-progress-top"><span id="updProgressText">准备下载…</span><b id="updProgressPct">0%</b></div>
+        <div class="upd-progress-bar"><div class="upd-progress-fill" id="updProgressFill"></div></div>
+      </div>
+      <div class="upd-footer">
+        <button class="btn ghost upd-btn upd-btn-check" id="updCheckBtn" type="button">检查更新</button>
+        <button class="btn primary upd-btn" id="updApplyBtn" type="button">更新至最新版本</button>
+      </div>
+    </div>`;
+  $('#updCheckBtn')?.addEventListener('click', () => checkUpdates(true));
+  $('#updApplyBtn')?.addEventListener('click', () => startUpdateDownload());
+  $('#updManualLink')?.addEventListener('click', () => {
+    if (S.api?.open_external) S.api.open_external(UPDATE_MANUAL_URL).catch?.(() => {});
+    else window.open(UPDATE_MANUAL_URL, '_blank');
+  });
+  if (!S.appVersion) S.appVersion = $('.brand-sub')?.textContent?.trim() || '';
+  if (!S.update.currentVersion) S.update.currentVersion = S.appVersion || '';
+}
+
+function updateUpdateView() {
+  const root = $('#view-update'); if (!root) return;
+  const u = S.update;
+  if (!u.loaded && !u.loading && !u.downloading && !u.applied) {
+    checkUpdates(false);
+    return;
+  }
+  renderUpdatePage();
+}
+
+function renderUpdatePage() {
+  const u = S.update;
+  const cur = u.currentVersion || S.appVersion || '—';
+  const latest = u.latestVersion || '—';
+  const hero = $('#updHero');
+  if (!hero) return;
+  let statusPill = '<span class="pill green upd-ok">已是最新版本</span>';
+  if (u.loading) statusPill = '<span class="pill gray upd-ok">正在检查…</span>';
+  else if (u.error && !u.releases.length) statusPill = '<span class="pill red upd-ok">检查失败</span>';
+  else if (u.hasUpdate) statusPill = `<span class="pill gold upd-ok">发现新版本 ${esc(u.latestVersion)}</span>`;
+  hero.innerHTML = `
+    <div class="upd-hero-left">
+      <div class="upd-hero-ico">↑</div>
+      <div>
+        <h2>版本更新</h2>
+        <p>查看 GitHub 上最近 3 个版本与对应改动说明</p>
+      </div>
+    </div>
+    <div class="upd-status">
+      <span class="upd-stat"><i>当前版本</i><b>${esc(cur)}</b></span>
+      <span class="upd-arrow">→</span>
+      <span class="upd-stat latest"><i>GitHub 最新</i><b>${esc(latest)}</b></span>
+      ${statusPill}
+    </div>`;
+
+  const list = $('#updList');
+  if (list) {
+    let html = '';
+    if (u.error) html += `<div class="upd-error">${esc(u.error)}</div>`;
+    if (u.loading && !u.releases.length) {
+      html += '<div class="upd-empty">正在从 GitHub 检查最新版本…</div>';
+    } else if (!u.releases.length) {
+      if (!u.error) html += '<div class="upd-empty">暂无版本信息，可点击「检查更新」重试。</div>';
+    } else {
+      html += u.releases.map((r, i) => `
+        <article class="upd-card ${i === 0 ? 'latest' : ''}">
+          <div class="upd-card-head">
+            <div class="upd-ver-wrap">
+              <span class="upd-ver">${esc(r.tag)}</span>
+              ${i === 0 ? '<span class="pill green upd-pill">最新版本</span>' : ''}
+              ${r.prerelease ? '<span class="pill orange upd-pill">预发布</span>' : ''}
+            </div>
+            <span class="upd-date">${esc(r.date || '')}</span>
+          </div>
+          <div class="upd-body">${esc(r.body || '（该版本没有填写更新说明）')}</div>
+        </article>`).join('');
+    }
+    list.innerHTML = html;
+  }
+
+  const checkBtn = $('#updCheckBtn'), applyBtn = $('#updApplyBtn');
+  const busy = u.loading || u.downloading || u.applied;
+  if (checkBtn) {
+    checkBtn.disabled = busy;
+    checkBtn.textContent = u.loading ? '检查中…' : '检查更新';
+  }
+  if (applyBtn) {
+    applyBtn.disabled = busy || !u.hasUpdate || !u.latestVersion;
+    applyBtn.textContent = '更新至最新版本';
+  }
+  renderUpdateProgress();
+}
+
+function updateProgressDom(p) {
+  const box = $('#updProgress'); if (!box) return;
+  const st = p?.state || 'idle';
+  const show = S.update.downloading || S.update.applied || ['downloading', 'done', 'applying', 'error'].includes(st);
+  box.classList.toggle('show', !!show);
+  box.classList.toggle('error', st === 'error');
+  const textEl = $('#updProgressText'), pctEl = $('#updProgressPct'), fill = $('#updProgressFill');
+  if (!textEl || !pctEl || !fill) return;
+  let text = '准备下载…', pct = 0;
+  if (st === 'downloading') {
+    const total = Number(p.total) || 0;
+    const bytes = Number(p.bytes) || 0;
+    pct = total > 0 ? (Number(p.percent) || bytes * 100 / total) : 0;
+    text = `正在下载 ${S.update.latestVersion || ''}… ${updateBytesText(bytes)} / ${total > 0 ? updateBytesText(total) : '大小未知'}`;
+  } else if (st === 'done') {
+    pct = 100; text = '下载完成，准备应用更新…';
+  } else if (st === 'applying') {
+    pct = 100; text = '下载完成，正在重启并应用更新…';
+  } else if (st === 'error') {
+    pct = 0; text = `下载失败：${p.error || '未知错误'}`;
+  }
+  pct = Math.max(0, Math.min(100, Number(pct) || 0));
+  fill.style.width = pct + '%';
+  textEl.textContent = text;
+  pctEl.textContent = st === 'error' ? '失败' : Math.round(pct) + '%';
+}
+
+function renderUpdateProgress() {
+  const p = S.update.progress || (S.update.downloading ? { state: 'downloading', bytes: 0, total: 0, percent: 0 } : { state: 'idle' });
+  updateProgressDom(p);
+}
+
+async function checkUpdates(manual = false) {
+  const u = S.update;
+  if (u.loading || u.downloading || u.applied) return;
+  if (!(S.api && S.api.check_updates)) {
+    u.loaded = true; u.error = '当前模式不支持检查版本更新'; renderUpdatePage();
+    if (manual) showToast('当前模式不支持检查版本更新');
+    return;
+  }
+  u.loading = true; u.error = '';
+  renderUpdatePage();
+  try {
+    const res = await S.api.check_updates();
+    if (!res || !res.ok) throw new Error(res?.error || '检查更新失败');
+    u.loaded = true;
+    u.currentVersion = res.currentVersion || S.appVersion || '';
+    u.latestVersion = res.latestVersion || '';
+    u.hasUpdate = !!res.hasUpdate;
+    u.releases = Array.isArray(res.releases) ? res.releases : [];
+    if (u.currentVersion) {
+      S.appVersion = u.currentVersion;
+      const sub = $('.brand-sub'); if (sub) sub.textContent = u.currentVersion;
+    }
+    if (manual) showToast(u.hasUpdate ? `发现新版本 ${u.latestVersion}` : '当前已是最新版本');
+  } catch (e) {
+    u.loaded = true;
+    u.error = e?.message || String(e) || '检查更新失败';
+    if (manual) showToast('检查更新失败');
+  } finally {
+    u.loading = false;
+    renderUpdatePage();
+  }
+}
+
+async function startUpdateDownload() {
+  const u = S.update;
+  if (!u.hasUpdate || u.loading || u.downloading || u.applied) return;
+  if (!(S.api && S.api.start_update)) {
+    showToast('当前模式不支持自动更新');
+    return;
+  }
+  u.downloading = true; u.applied = false; u.error = '';
+  u.progress = { state: 'downloading', bytes: 0, total: 0, percent: 0, version: u.latestVersion || '' };
+  renderUpdatePage();
+  try {
+    const res = await S.api.start_update();
+    if (!res || !res.ok) throw new Error(res?.error || '启动下载失败');
+    pollUpdateProgress();
+  } catch (e) {
+    u.downloading = false;
+    u.progress = { state: 'error', error: e?.message || String(e), percent: 0 };
+    renderUpdatePage();
+    showToast('更新失败：' + (u.progress.error || '未知错误'), 5000);
+  }
+}
+
+function pollUpdateProgress() {
+  clearInterval(S.update.pollTimer);
+  const tick = async () => {
+    try {
+      const p = await S.api.get_update_progress();
+      if (!p) return;
+      S.update.progress = p;
+      if (p.state === 'downloading') {
+        updateProgressDom(p);
+      } else if (p.state === 'done') {
+        clearInterval(S.update.pollTimer); S.update.pollTimer = null;
+        S.update.downloading = false;
+        S.update.applied = true;
+        S.update.progress = { ...p, state: 'applying' };
+        renderUpdatePage();
+        updateProgressDom(S.update.progress);
+        try {
+          const res = await S.api.apply_update();
+          if (!res || !res.ok) throw new Error(res?.error || '应用更新失败');
+        } catch (e) {
+          S.update.applied = false;
+          S.update.progress = { state: 'error', error: e?.message || String(e), percent: 0 };
+          renderUpdatePage();
+          showToast('应用更新失败：' + (e?.message || e), 5000);
+        }
+      } else if (p.state === 'error') {
+        clearInterval(S.update.pollTimer); S.update.pollTimer = null;
+        S.update.downloading = false;
+        S.update.error = '';
+        S.update.progress = p;
+        renderUpdatePage();
+        showToast('下载失败：' + (p.error || '未知错误'), 5000);
+      }
+    } catch (e) {
+      clearInterval(S.update.pollTimer); S.update.pollTimer = null;
+      S.update.downloading = false;
+      S.update.progress = { state: 'error', error: e?.message || String(e), percent: 0 };
+      renderUpdatePage();
+    }
+  };
+  S.update.pollTimer = setInterval(tick, 150);
+  tick();
+}
+
 function bindGlobal() {
   initAppTooltip();
   $$('#mainTabs .tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
@@ -4107,6 +4356,8 @@ function bindGlobal() {
 
 async function startDev() {
   S.dev = true;
+  S.appVersion = $('.brand-sub')?.textContent?.trim() || '';
+  S.update.currentVersion = S.appVersion;
   const [game, bps, manifest, habitats, mapMarkers, drops, itemsDb] = await Promise.all([
     fetch('data/game.json').then((r) => r.json()),
     fetch('data/blueprints.json').then((r) => r.json()),
@@ -4139,8 +4390,16 @@ async function startPyWebview() {
   try {
     const boot = await S.api.bootstrap();
     initStatic(boot.static.game, boot.static.blueprints, boot.static.manifest, boot.static.habitats, boot.static.mapMarkers, boot.static.drops, boot.static.items);
+    if (boot.appVersion) {
+      S.appVersion = boot.appVersion;
+      S.update.currentVersion = boot.appVersion;
+      const sub = $('.brand-sub'); if (sub) sub.textContent = boot.appVersion;
+    }
     S.worlds = boot.worlds || [];
     fillWorldSelect();
+    if (boot.updateNotice) {
+      setTimeout(() => showToast(`已更新至 ${boot.updateNotice}`, 5000), 700);
+    }
     if (boot.current) await loadSave(boot.current);
     else {
       showToast('未自动找到帕鲁存档，请点右上角「选择文件夹」', 4000);
@@ -4160,6 +4419,7 @@ async function main() {
   initBlueprintView();
   initMapView();
   initDexView();
+  initUpdateView();
   bindGlobal();
   loadBreedMeta();
   updateBreedForm();
@@ -4171,6 +4431,6 @@ async function main() {
     setTimeout(() => { if (!S.api && !S.game) startDev(); }, 1200);
   }
   setInterval(pollSignature, 2000);
-  window.__app = { S, switchTab, runBreed, updateBreedView, updateBlueprintView, updateDbView, computeInventory, loadSave, openDexFor, openMapFor, openBreedFor, updateMapView, updateDexView, fitMapToSelected };
+  window.__app = { S, switchTab, runBreed, updateBreedView, updateBlueprintView, updateDbView, computeInventory, loadSave, openDexFor, openMapFor, openBreedFor, updateMapView, updateDexView, fitMapToSelected, checkUpdates, startUpdateDownload, renderUpdatePage };
 }
 main();

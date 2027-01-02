@@ -1,6 +1,6 @@
-# 帕鲁助手（Pal Helper）
+# 帕鲁小助手（Pal Helper）
 
-《幻兽帕鲁》本地存档分析与辅助工具，基于 **Python + pywebview + 原生 HTML/CSS/JS**，全程只读本地存档，不修改存档、不联网、不上传任何数据。
+《幻兽帕鲁》本地存档分析与辅助工具，基于 **Python + pywebview + 原生 HTML/CSS/JS**。除「检查版本更新 / 更新至最新版本」需要联网外，其他功能完全离线，全程只读本地存档，不修改存档、不上传任何数据。
 
 > 非官方粉丝项目，与 Pocketpair, Inc. 无任何关联。Palworld 及相关游戏素材、商标归其权利人所有。
 
@@ -15,6 +15,7 @@
 - **主动技能 / 被动词条**：技能库支持中英文搜索，被动词条支持品质、来源、永久植入体筛选，并可按效果关键词搜索
 - **数据库**：图纸、武器装备、材料等资料查询
 - **实时更新**：游戏内存盘后自动重新读取最新存档
+- **检查版本更新**：查看 GitHub 上最新 3 个版本及改动说明，支持程序内下载、校验并替换当前程序文件后自动重启（只会在检查更新和更新版本时联网）
 
 ## 下载安装
 
@@ -23,7 +24,7 @@
 - 最新版：`Pal-helper.exe`（Windows 10/11，64 位）
 - 需要系统自带或已安装 Microsoft Edge WebView2（Windows 11 通常已自带）
 
-> 也可以直接点击下载：[Pal-helper.exe](https://github.com/randomlzj/pal-helper/releases/download/v2.25/Pal-helper.exe)
+> 也可以直接点击下载：[Pal-helper.exe](https://github.com/randomlzj/pal-helper/releases/download/v2.26/Pal-helper.exe)
 
 下载后双击运行即可，无需安装 Python。
 
@@ -76,7 +77,7 @@ python main.py
 
 ```powershell
 pip install -r requirements-dev.txt
-pyinstaller --noconfirm --onefile --windowed --name 帕鲁助手 ^
+pyinstaller --noconfirm --onefile --windowed --name 帕鲁小助手 ^
   --icon "web/icons/ui/app_icon_chikipi.ico" ^
   --add-data "web;web" --add-data "bin/pal-dump.exe;bin" ^
   --hidden-import webview.platforms.edgechromium ^
