@@ -127,7 +127,7 @@ const S = {
     mapId: 'main', needFit: true,
     view: { scale: 1, tx: 0, ty: 0, inited: false },
   },
-  dex: { selectedId: '', search: '', elements: new Set(), onlyOwned: false, onlyMissing: false, onlySpawn: false, onlyFavorite: false, favorites: new Set(), workTab: 'EmitFlame', workEl: '', rpMode: 'work', skillQuery: '', actQuery: '', passiveQuery: '', passiveTier: '', passiveCat: '', mountType: '', actEl: '' },
+  dex: { selectedId: '', search: '', elements: new Set(), onlyOwned: false, onlyMissing: false, onlySpawn: false, onlyFavorite: false, favorites: new Set(), workTab: 'EmitFlame', workEl: '', workSize: '', rpMode: 'work', skillQuery: '', actQuery: '', passiveQuery: '', passiveTier: '', passiveCat: '', mountType: '', actEl: '' },
 };
 
 /* ============================================================
@@ -2622,6 +2622,8 @@ function initDexView() {
     if (tab) { S.dex.workTab = tab.dataset.wtab; renderDexRightPanel(); return; }
     const eb = e.target.closest('[data-wel]');
     if (eb) { S.dex.workEl = eb.dataset.wel; renderDexRightPanel(); return; }
+    const sb = e.target.closest('[data-wsize]');
+    if (sb) { S.dex.workSize = sb.dataset.wsize; renderDexRightPanel(); return; }
     const mt = e.target.closest('[data-mtype]');
     if (mt) { S.dex.mountType = mt.dataset.mtype; renderDexRightPanel(); return; }
     const ae = e.target.closest('[data-ael]');
@@ -2690,6 +2692,9 @@ const DEX_WORK_TABS = [
   ['ProductMedicine', '制药'], ['Cool', '冷却'], ['Transport', '搬运'], ['MonsterFarm', '牧场'],
 ];
 const DEX_WORK_EL_ORDER = ['', 'Fire', 'Water', 'Leaf', 'Ice', 'Earth', 'Dark', 'Dragon', 'Electricity', 'Normal'];
+// v2.25 体型筛选：按上限过滤，从大到小排列
+const DEX_WORK_SIZE_OPTS = [['', '全部'], ['L', 'L及以下'], ['M', 'M及以下'], ['S', 'S及以下'], ['XS', 'XS及以下']];
+const DEX_SIZE_ORDER = { XS: 0, S: 1, M: 2, L: 3, XL: 4 };
 const DEX_RP_MODES = [
   ['work', '工作适应性', '🛠'],
   ['mount', '坐骑速度', '🐎'],
@@ -2803,8 +2808,11 @@ function renderDexWorkPanelHtml() {
   const tabLabel = (DEX_WORK_TABS.find((t) => t[0] === tab) || [tab, tab])[1];
   const elF = S.dex.workEl || '';
   const elMeta = elF ? ELEMENT_META[elF] : null;
+  const sizeF = DEX_WORK_SIZE_OPTS.some(([k]) => k === (S.dex.workSize || '')) ? (S.dex.workSize || '') : '';
+  const sizeMax = sizeF ? DEX_SIZE_ORDER[sizeF] : 99;
+  const sizeLabel = sizeF ? (DEX_WORK_SIZE_OPTS.find(([k]) => k === sizeF)?.[1] || '') : '';
   const all = S.game?.species || [];
-  const list = all.filter((sp) => ((sp.workSuitability?.[tab]) || 0) > 0 && (!elF || (sp.elements || []).includes(elF)))
+  const list = all.filter((sp) => ((sp.workSuitability?.[tab]) || 0) > 0 && (!elF || (sp.elements || []).includes(elF)) && (!sizeF || (DEX_SIZE_ORDER[sp.size] ?? 99) <= sizeMax))
     .sort((a, b) => {
       const d = (b.workSuitability?.[tab] || 0) - (a.workSuitability?.[tab] || 0);
       return d !== 0 ? d : dexZukanKey(a) - dexZukanKey(b);
@@ -2817,6 +2825,8 @@ function renderDexWorkPanelHtml() {
     const st = m ? ` style="--ec:${m.color}"` : '';
     return `<button class="wk-elbtn el-${k || 'all'} ${elF === k ? 'on' : ''}" data-wel="${k}"${st}>${ic}<span>${m ? m.zh : '全部'}</span></button>`;
   }).join('');
+  const sizesHtml = DEX_WORK_SIZE_OPTS.map(([k, zh]) =>
+    `<button class="wk-sizebtn ${sizeF === k ? 'on' : ''}" data-wsize="${k}">${zh}</button>`).join('');
 
   const rowsHtml = list.map((sp) => {
     const ws = sp.workSuitability || {};
@@ -2841,9 +2851,10 @@ function renderDexWorkPanelHtml() {
     </div>
     <div class="wk-tabs">${tabsHtml}</div>
     <div class="wk-els">${elsHtml}</div>
+    <div class="wk-sizes"><span class="wk-size-label">体型</span>${sizesHtml}</div>
     <div class="wk-cols"><span>名称 / 全部工作适应性</span><span>等级</span></div>
     <div class="wk-list rp-scroll">${rowsHtml || '<div class="wk-empty dim">当前筛选下没有符合条件的帕鲁</div>'}</div>
-    <div class="wk-foot"><span>${tabLabel} · ${elMeta ? elMeta.zh + '属性' : '全部属性'} · 共 ${list.length} 只</span><span>↕ 滚动查看</span></div>`;
+    <div class="wk-foot"><span>${tabLabel} · ${elMeta ? elMeta.zh + '属性' : '全部属性'}${sizeLabel ? ' · ' + sizeLabel : ''} · 共 ${list.length} 只</span><span>↕ 滚动查看</span></div>`;
 }
 
 /* ---- 伙伴技能搜索 ---- */

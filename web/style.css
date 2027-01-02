@@ -859,6 +859,12 @@ label.check.chip:has(input:checked) { border-color: var(--accent); color: #c7fbf
 .wk-elbtn:hover { filter: brightness(1.16); }
 .wk-elbtn.on { border-color: var(--ec); background: color-mix(in srgb, var(--ec) 28%, rgba(8,14,22,.85)); color: #fff; font-weight: 800; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ec) 45%, transparent); }
 .wk-elbtn.el-all.on { --ec: #4fd1c5; border-color: #4fd1c5; background: rgba(79,209,197,.2); }
+/* v2.25 工作适应性体型筛选行 */
+.wk-sizes { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 6px 11px 8px; border-bottom: 1px solid var(--line); flex: none; }
+.wk-size-label { flex: none; font-size: 10.5px; color: var(--muted); font-weight: 700; margin-right: 1px; white-space: nowrap; }
+.wk-sizebtn { display: inline-flex; align-items: center; justify-content: center; height: 25px; padding: 0 7px; border-radius: 6px; border: 1px solid rgba(140,160,190,.22); background: rgba(28,38,52,.75); color: #cbd5e1; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; font-family: inherit; }
+.wk-sizebtn:hover { filter: brightness(1.16); }
+.wk-sizebtn.on { border-color: #4fd1c5; background: rgba(79,209,197,.2); color: #fff; font-weight: 800; box-shadow: 0 0 0 1px rgba(79,209,197,.45); }
 .wk-cols { display: flex; justify-content: space-between; padding: 5px 13px 4px; font-size: 10.5px; color: var(--muted); letter-spacing: .3px; flex: none; }
 .wk-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 6px; display: flex; flex-direction: column; gap: 4px; scrollbar-gutter: stable; }
 .wk-row { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 6px; border-radius: 9px; border: 1px solid rgba(120,150,190,.13); background: rgba(255,255,255,.02); cursor: pointer; text-align: left; color: inherit; font: inherit; flex: none; box-sizing: border-box; }
@@ -923,6 +929,9 @@ label.check.chip:has(input:checked) { border-color: var(--accent); color: #c7fbf
 @media (max-width: 1380px) {
   .dex-side { width: 262px; }
   .dex-work { width: 316px; }
+  .wk-sizes { gap: 3px; padding-left: 10px; padding-right: 10px; }
+  .wk-size-label { margin-right: 0; font-size: 10px; }
+  .wk-sizebtn { padding: 0 4px; font-size: 11px; }
 }
 
 /* v1.8 微调：抵消旧 .stat-row 的 margin-bottom，标题+按钮单行排布 */
